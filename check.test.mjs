@@ -37,14 +37,32 @@ test('keeps possible outages apart', () => {
     ['01:00', '02:30', 'maybe'],
     ['04:30', '05:00', 'maybe'],
   ]);
-  const { message } = run(source({ [TODAY]: hours({ 2: 'maybe' }) }));
-  assert.match(message, /Можливі відключення: 01:00–02:00\nРазом без світла: 0 год/);
+  const { message } = run(source({ [TODAY]: hours({ 1: 'no', 2: 'maybe' }) }));
+  assert.match(message, /🟥🟥🟨🟨🟩🟩🟩🟩🟩🟩🟩🟩 00–06/u);
+  assert.match(message, /🟨 01:00–02:00 можливе відключення/u);
+  assert.match(message, /Разом: 🟩 22 год, 🟥 1 год, 🟨 1 год/u);
 });
 
-test('sends the schedule on the first run', () => {
-  const { message } = run(source(one));
-  assert.match(message, /Графік: середа, 30 грудня\nБез світла: 00:00–01:00\nРазом без світла: 1 год/);
-  assert.match(message, /Група 37\.1/);
+test('draws the whole day on the first run', () => {
+  const { message } = run(source({ [TODAY]: hours({ 1: 'no', 7: 'second', 24: 'no' }) }));
+  assert.equal(message, [
+    'Графік: середа, 30 грудня',
+    '',
+    '🟥🟥🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 00–06',
+    '🟩🟥🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 06–12',
+    '🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 12–18',
+    '🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟥🟥 18–24',
+    '',
+    '🟥 00:00–01:00 світла немає',
+    '🟩 01:00–06:30 світло є',
+    '🟥 06:30–07:00 світла немає',
+    '🟩 07:00–23:00 світло є',
+    '🟥 23:00–24:00 світла немає',
+    '',
+    'Разом: 🟩 21,5 год, 🟥 2,5 год',
+    '',
+    'Група 37.1',
+  ].join('\n'));
 });
 
 test('says when a day has no outages', () => {
@@ -57,7 +75,7 @@ test('stays silent without a change', () => {
 
 test('reports a changed day with the previous intervals', () => {
   const { message } = run(source({ [TODAY]: hours({ 2: 'no' }) }), stateOf(one));
-  assert.match(message, /Графік змінено[^]*01:00–02:00[^]*Було:\nБез світла: 00:00–01:00/);
+  assert.match(message, /Графік змінено[^]*01:00–02:00[^]*Було: 🟥 00:00–01:00/u);
 });
 
 test('reports a new day only', () => {

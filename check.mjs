@@ -53,19 +53,41 @@ function readDays(data, group, today) {
 
 const minutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
 
-function describe(intervals) {
-  if (!intervals.length) return ['відключень не заплановано'];
-  const list = (kind) => intervals.filter((i) => i[2] === kind);
-  const text = (items) => items.map(([from, to]) => `${from}–${to}`).join(', ');
-  const off = list('off');
-  const maybe = list('maybe');
-  const hours = off.reduce((sum, [from, to]) => sum + minutes(to) - minutes(from), 0) / 60;
-  const lines = [];
-  if (off.length) lines.push(`Без світла: ${text(off)}`);
-  if (maybe.length) lines.push(`Можливі відключення: ${text(maybe)}`);
-  lines.push(`Разом без світла: ${hours.toLocaleString('uk-UA')} год`);
-  return lines;
+const MARKS = {
+  on: ['🟩', 'світло є'],
+  off: ['🟥', 'світла немає'],
+  maybe: ['🟨', 'можливе відключення'],
+};
+
+// The state holds only outages, so the time between them is time with power.
+function wholeDay(intervals) {
+  const parts = [];
+  let at = '00:00';
+  for (const [from, to, kind] of intervals) {
+    if (from !== at) parts.push([at, from, 'on']);
+    parts.push([from, to, kind]);
+    at = to;
+  }
+  if (at !== '24:00') parts.push([at, '24:00', 'on']);
+  return parts;
 }
+
+function describe(intervals) {
+  if (!intervals.length) return ['🟩 Світло є весь день, відключень не заплановано'];
+  const parts = wholeDay(intervals);
+  const squares = parts.flatMap(([from, to, kind]) => Array((minutes(to) - minutes(from)) / 30).fill(MARKS[kind][0]));
+  const rows = [0, 6, 12, 18].map((hour) =>
+    `${squares.slice(hour * 2, hour * 2 + 12).join('')} ${time(hour * 2).slice(0, 2)}–${time(hour * 2 + 12).slice(0, 2)}`);
+  const list = parts.map(([from, to, kind]) => `${MARKS[kind][0]} ${from}–${to} ${MARKS[kind][1]}`);
+  const totals = Object.values(MARKS)
+    .map(([mark]) => [mark, squares.filter((square) => square === mark).length / 2])
+    .filter(([, hours]) => hours)
+    .map(([mark, hours]) => `${mark} ${hours.toLocaleString('uk-UA')} год`);
+  return ['', ...rows, '', ...list, '', `Разом: ${totals.join(', ')}`];
+}
+
+const brief = (intervals) =>
+  intervals.map(([from, to, kind]) => `${MARKS[kind][0]} ${from}–${to}`).join(', ') || 'відключень не заплановано';
 
 const dayName = (date) =>
   new Intl.DateTimeFormat('uk-UA', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' })
@@ -91,7 +113,7 @@ export function check(data, group, previous, today) {
     if (before && JSON.stringify(before) === JSON.stringify(current[date])) continue;
     const title = !old ? 'Графік' : before ? 'Графік змінено' : 'Новий графік';
     const lines = [`${title}: ${dayName(date)}`, ...describe(current[date])];
-    if (before) lines.push('', 'Було:', ...describe(before));
+    if (before) lines.push('', `Було: ${brief(before)}`);
     blocks.push(lines.join('\n'));
   }
   if (!old && !Object.keys(current).length) blocks.push('Графік ще не опубліковано.');
