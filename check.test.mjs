@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { check, send, toIntervals } from './check.mjs';
+import { check, remind, send, toIntervals } from './check.mjs';
 
 const TODAY = '2026-12-30';
 const TOMORROW = '2026-12-31';
@@ -20,7 +20,9 @@ const source = (days, { attention = null, ok = true } = {}) => ({
 
 const one = { [TODAY]: hours({ 1: 'no' }) };
 const two = { ...one, [TOMORROW]: hours({ 24: 'no' }) };
-const run = (data, state = null, today = TODAY) => check(data, '37.1', state, today);
+const kyiv = (time, date = TODAY) => new Date(`${date}T${time}:00+02:00`);
+const NOON = kyiv('12:00');
+const run = (data, state = null, now = NOON) => check(data, '37.1', state, now);
 const stateOf = (days, options) => run(source(days, options)).state;
 
 test('merges half hours', () => {
@@ -37,45 +39,76 @@ test('keeps possible outages apart', () => {
     ['01:00', '02:30', 'maybe'],
     ['04:30', '05:00', 'maybe'],
   ]);
-  const { message } = run(source({ [TODAY]: hours({ 1: 'no', 2: 'maybe' }) }));
-  assert.match(message, /🟥🟥🟨🟨🟩🟩🟩🟩🟩🟩🟩🟩 00–06/u);
-  assert.match(message, /🟨 01:00–02:00 можливе відключення/u);
-  assert.match(message, /Разом: 🟩 22 год, 🟥 1 год, 🟨 1 год/u);
 });
 
-test('draws the whole day on the first run', () => {
-  const { message } = run(source({ [TODAY]: hours({ 1: 'no', 7: 'second', 24: 'no' }) }));
+test('writes every period of the day on the first run', () => {
+  const { message } = run(source({ [TODAY]: hours({ 1: 'no', 7: 'second', 11: 'maybe', 12: 'maybe', 24: 'no' }) }));
   assert.equal(message, [
     'Графік: середа, 30 грудня',
     '',
-    '🟥🟥🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 00–06',
-    '🟩🟥🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 06–12',
-    '🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 12–18',
-    '🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟥🟥 18–24',
-    '',
-    '🟥 00:00–01:00 світла немає',
-    '🟩 01:00–06:30 світло є',
-    '🟥 06:30–07:00 світла немає',
-    '🟩 07:00–23:00 світло є',
-    '🟥 23:00–24:00 світла немає',
-    '',
-    'Разом: 🟩 21,5 год, 🟥 2,5 год',
+    '🔴 00:00 – 01:00  (1 год)',
+    '🟢 01:00 – 06:30  (5,5 год)',
+    '🔴 06:30 – 07:00  (0,5 год)',
+    '🟢 07:00 – 10:00  (3 год)',
+    '🟡 10:00 – 12:00  (2 год, можливе відключення)',
+    '🟢 12:00 – 23:00  (11 год)',
+    '🔴 23:00 – 24:00  (1 год)',
     '',
     'Група 37.1',
   ].join('\n'));
 });
 
 test('says when a day has no outages', () => {
-  assert.match(run(source({ [TODAY]: hours() })).message, /відключень не заплановано/);
+  assert.equal(run(source({ [TODAY]: hours() })).message,
+    'Графік: середа, 30 грудня\n\n🟢 Світло є весь день, відключень не заплановано\n\nГрупа 37.1');
 });
 
 test('stays silent without a change', () => {
   assert.equal(run(source(two), stateOf(two)).message, null);
 });
 
-test('reports a changed day with the previous intervals', () => {
-  const { message } = run(source({ [TODAY]: hours({ 2: 'no' }) }), stateOf(one));
-  assert.match(message, /Графік змінено[^]*01:00–02:00[^]*Було: 🟥 00:00–01:00/u);
+// Half hours of 04:00 to 07:30.
+const morning = { 5: 'no', 6: 'no', 7: 'no', 8: 'first' };
+const range = (from, to, value = 'no') =>
+  Object.fromEntries(Array.from({ length: to - from }, (_, i) => [from + i + 1, value]));
+const changed = (before, after) => {
+  const { message } = run(source({ [TODAY]: hours(after) }), stateOf({ [TODAY]: hours(before) }));
+  return message.slice(message.indexOf('Що змінилося:'), message.indexOf('\n\nГрупа'));
+};
+
+test('lists the periods and what changed', () => {
+  const state = stateOf({ [TOMORROW]: hours({ ...morning, ...range(14, 18) }) });
+  const { message } = run(source({ [TOMORROW]: hours({ ...morning, ...range(16, 21) }) }), state);
+  assert.equal(message, [
+    'Графік змінено: четвер, 31 грудня',
+    '',
+    '🟢 00:00 – 04:00  (4 год)',
+    '🔴 04:00 – 07:30  (3,5 год)',
+    '🟢 07:30 – 16:00  (8,5 год)',
+    '🔴 16:00 – 21:00  (5 год)',
+    '🟢 21:00 – 24:00  (3 год)',
+    '',
+    'Що змінилося:',
+    '🟢 14:00 – 16:00 тепер зі світлом',
+    '🔴 18:00 – 21:00 тепер без світла',
+    'Без світла: 8,5 год (було 7,5 год)',
+    '',
+    'Група 37.1',
+  ].join('\n'));
+});
+
+test('reports an added, removed and possible outage', () => {
+  assert.equal(changed({}, range(18, 21)),
+    'Що змінилося:\n🔴 18:00 – 21:00 тепер без світла\nБез світла: 3 год (було 0 год)');
+  assert.equal(changed({ ...range(1, 3), ...range(18, 21) }, range(1, 3)),
+    'Що змінилося:\n🟢 18:00 – 21:00 тепер зі світлом\nБез світла: 2 год (було 5 год)');
+  assert.equal(changed(range(18, 20), range(18, 20, 'maybe')),
+    'Що змінилося:\n🟡 18:00 – 20:00 тепер можливе відключення\nБез світла: 0 год (було 2 год)');
+});
+
+test('reports a change to a day without outages', () => {
+  assert.equal(changed(range(18, 21), {}),
+    'Що змінилося:\n🟢 18:00 – 21:00 тепер зі світлом\nБез світла: 0 год (було 3 год)');
 });
 
 test('reports a new day only', () => {
@@ -85,7 +118,7 @@ test('reports a new day only', () => {
 });
 
 test('stays silent at midnight and drops past days', () => {
-  const result = run(source(two), stateOf(two), TOMORROW);
+  const result = run(source(two), stateOf(two), kyiv('00:05', TOMORROW));
   assert.equal(result.message, null);
   assert.deepEqual(Object.keys(result.state.days), [TOMORROW]);
 });
@@ -111,7 +144,7 @@ test('ignores a failed update', () => {
 });
 
 test('fails on a missing group', () => {
-  assert.throws(() => check(source(one), '1.2', null, TODAY), /Group 1\.2 is not in the schedule/);
+  assert.throws(() => check(source(one), '1.2', null, NOON), /Group 1\.2 is not in the schedule/);
 });
 
 test('fails on an unknown or missing value', () => {
@@ -132,4 +165,110 @@ test('reports a Telegram rejection without the token', async (t) => {
   await assert.rejects(send('secret', '1', 'x'), { message: 'Telegram rejected the message: chat not found' });
   globalThis.fetch.mock.mockImplementation(async (url) => { throw new TypeError(`bad URL ${url}`); });
   await assert.rejects(send('secret', '1', 'x'), { message: 'Telegram request failed: TypeError' });
+});
+
+const evening = { [TODAY]: hours(range(18, 24)) };
+const night = { ...evening, [TOMORROW]: hours(range(0, 4)) };
+
+test('claims a start inside the window once', () => {
+  const data = source(evening);
+  assert.equal(run(data, null, kyiv('15:59')).reminder, null);
+  assert.equal(run(data, null, kyiv('18:00')).reminder, null);
+  const first = run(data, null, kyiv('16:00'));
+  assert.equal(first.reminder, `${TODAY} 18:00`);
+  assert.deepEqual(first.state.reminded, [`${TODAY} 18:00`]);
+  assert.equal(run(data, first.state, kyiv('17:00')).reminder, null);
+});
+
+test('claims while no notification is due', () => {
+  const result = run(source(evening), stateOf(evening), kyiv('17:00'));
+  assert.equal(result.message, null);
+  assert.equal(result.reminder, `${TODAY} 18:00`);
+});
+
+test('claims two starts one check at a time', () => {
+  const data = source({ [TODAY]: hours({ 14: 'no', 15: 'first', 16: 'no' }) });
+  const first = run(data, null, kyiv('12:45'));
+  assert.equal(first.reminder, `${TODAY} 13:00`);
+  const second = run(data, first.state, kyiv('13:05'));
+  assert.equal(second.reminder, `${TODAY} 15:00`);
+});
+
+test('claims a moved start and drops old claims', () => {
+  const state = run(source(evening), null, kyiv('17:00')).state;
+  const moved = source({ [TODAY]: hours(range(19, 24)) });
+  assert.equal(run(moved, state, kyiv('17:30')).reminder, `${TODAY} 19:00`);
+  assert.deepEqual(run(moved, state, kyiv('00:05', TOMORROW)).state.reminded, []);
+});
+
+test('claims a definite outage after a possible one, not the reverse', () => {
+  const data = source({ [TODAY]: hours({ 18: 'maybe', 19: 'no', 20: 'maybe' }) });
+  const first = run(data, null, kyiv('16:30'));
+  assert.equal(first.reminder, `${TODAY} 17:00`);
+  const second = run(data, first.state, kyiv('17:30'));
+  assert.equal(second.reminder, `${TODAY} 18:00`);
+  assert.equal(run(data, second.state, kyiv('18:30')).reminder, null);
+});
+
+test('does not claim midnight inside a continuing outage', () => {
+  const state = { ...stateOf(night), reminded: [] };
+  assert.equal(run(source(night), state, kyiv('22:30')).reminder, null);
+});
+
+test('claims an outage that starts at midnight', () => {
+  const data = source({ [TODAY]: hours(), [TOMORROW]: hours(range(0, 4)) });
+  assert.equal(run(data, null, kyiv('23:00')).reminder, `${TOMORROW} 00:00`);
+});
+
+// The wait moves the fake clock forward.
+async function reminderFor(value, data, at) {
+  let clock = at.getTime();
+  const waits = [];
+  const text = await remind(value, '37.1', {
+    load: async () => data,
+    now: () => new Date(clock),
+    wait: async (ms) => { waits.push(ms / 60_000); clock += ms; },
+  });
+  return { text, waits };
+}
+const START = `${TODAY} 18:00`;
+
+test('waits and reminds, merged across midnight', async () => {
+  const { text, waits } = await reminderFor(START, source(night), kyiv('17:00'));
+  assert.deepEqual(waits, [50]);
+  assert.equal(text, '⏰ Через 10 хв вимкнуть світло\n🔴 18:00 – 04:00  (10 год)\n\nГрупа 37.1');
+});
+
+test('puts the warning first and accepts a failed update', async () => {
+  const { text } = await reminderFor(START, source(evening, { attention: 'A', ok: false }), kyiv('17:00'));
+  assert.equal(text, '⚠️ A\n\n⏰ Через 10 хв вимкнуть світло\n🔴 18:00 – 24:00  (6 год)\n\nГрупа 37.1');
+});
+
+test('reminds about a possible outage', async () => {
+  const data = source({ [TODAY]: hours(range(18, 20, 'maybe')) });
+  const { text } = await reminderFor(START, data, kyiv('17:00'));
+  assert.equal(text, '⏰ Через 10 хв можливе відключення\n🟡 18:00 – 20:00  (2 год)\n\nГрупа 37.1');
+});
+
+test('drops a reminder for a moved or removed start', async () => {
+  for (const changes of [range(17, 24), range(19, 24), {}]) {
+    const data = source({ [TODAY]: hours(changes) });
+    assert.equal((await reminderFor(START, data, kyiv('17:00'))).text, null);
+  }
+});
+
+test('sends at once with the real minutes', async () => {
+  const { text, waits } = await reminderFor(START, source(evening), kyiv('17:56'));
+  assert.deepEqual(waits, []);
+  assert.match(text, /^⏰ Через 4 хв /u);
+});
+
+test('does not remind about a started outage', async () => {
+  assert.equal((await reminderFor(START, source(evening), kyiv('18:00'))).text, null);
+});
+
+test('rejects an invalid reminder start', async () => {
+  for (const value of ['', 'soon', `${TODAY} 18:15`, `${TODAY} 24:00`, '2026-02-30 18:00', `${START}; ls`]) {
+    await assert.rejects(reminderFor(value, source(evening), NOON), /Invalid reminder start/);
+  }
 });

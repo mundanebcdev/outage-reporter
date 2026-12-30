@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const SOURCE = 'https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv.json';
@@ -53,11 +54,8 @@ function readDays(data, group, today) {
 
 const minutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
 
-const MARKS = {
-  on: ['🟩', 'світло є'],
-  off: ['🟥', 'світла немає'],
-  maybe: ['🟨', 'можливе відключення'],
-};
+const MARKS = { on: '🟢', off: '🔴', maybe: '🟡' };
+const CHANGES = { on: 'тепер зі світлом', off: 'тепер без світла', maybe: 'тепер можливе відключення' };
 
 // The state holds only outages, so the time between them is time with power.
 function wholeDay(intervals) {
@@ -72,33 +70,82 @@ function wholeDay(intervals) {
   return parts;
 }
 
+const slotsOf = (intervals) =>
+  wholeDay(intervals).flatMap(([from, to, kind]) => Array((minutes(to) - minutes(from)) / 30).fill(kind));
+
+const amount = (halfHours) => `${(halfHours / 2).toLocaleString('uk-UA')} год`;
+
+const period = (kind, from, to, halfHours, note = '') =>
+  `${MARKS[kind]} ${from} – ${to}  (${amount(halfHours)}${note})`;
+
 function describe(intervals) {
-  if (!intervals.length) return ['🟩 Світло є весь день, відключень не заплановано'];
-  const parts = wholeDay(intervals);
-  const squares = parts.flatMap(([from, to, kind]) => Array((minutes(to) - minutes(from)) / 30).fill(MARKS[kind][0]));
-  const rows = [0, 6, 12, 18].map((hour) =>
-    `${squares.slice(hour * 2, hour * 2 + 12).join('')} ${time(hour * 2).slice(0, 2)}–${time(hour * 2 + 12).slice(0, 2)}`);
-  const list = parts.map(([from, to, kind]) => `${MARKS[kind][0]} ${from}–${to} ${MARKS[kind][1]}`);
-  const totals = Object.values(MARKS)
-    .map(([mark]) => [mark, squares.filter((square) => square === mark).length / 2])
-    .filter(([, hours]) => hours)
-    .map(([mark, hours]) => `${mark} ${hours.toLocaleString('uk-UA')} год`);
-  return ['', ...rows, '', ...list, '', `Разом: ${totals.join(', ')}`];
+  if (!intervals.length) return ['🟢 Світло є весь день, відключень не заплановано'];
+  return wholeDay(intervals).map(([from, to, kind]) =>
+    period(kind, from, to, (minutes(to) - minutes(from)) / 30, kind === 'maybe' ? ', можливе відключення' : ''));
 }
 
-const brief = (intervals) =>
-  intervals.map(([from, to, kind]) => `${MARKS[kind][0]} ${from}–${to}`).join(', ') || 'відключень не заплановано';
+function changes(before, after) {
+  const old = slotsOf(before);
+  const now = slotsOf(after);
+  const lines = [];
+  let start = null;
+  for (let i = 0; i <= now.length; i++) {
+    const changed = i < now.length && now[i] !== old[i];
+    if (start !== null && (!changed || now[i] !== now[start])) {
+      lines.push(`${MARKS[now[start]]} ${time(start)} – ${time(i)} ${CHANGES[now[start]]}`);
+      start = null;
+    }
+    if (changed) start ??= i;
+  }
+  const off = (slots) => amount(slots.filter((kind) => kind === 'off').length);
+  return ['Що змінилося:', ...lines, `Без світла: ${off(now)} (було ${off(old)})`];
+}
 
 const dayName = (date) =>
   new Intl.DateTimeFormat('uk-UA', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' })
     .format(new Date(`${date}T00:00:00Z`));
 
-// Returns null when the source is not reliable, so the caller keeps the state.
-export function check(data, group, previous, today) {
-  if (data.lastUpdateStatus?.ok !== true) return null;
-  const old = previous?.group === group ? previous : null;
+const MINUTE = 60_000;
+const SLOT = 30 * MINUTE;
+const LEAD = 10 * MINUTE;
+const WINDOW = 120 * MINUTE;
+
+// Kyiv wall-clock time as if it were UTC, so that it compares with schedule times.
+// shortcut: off by one hour on the two clock-change nights, use real time zone math if that matters.
+const wallClock = (date) =>
+  Date.parse(`${kyivDate(date)}T${date.toLocaleTimeString('en-GB', { timeZone: 'Europe/Kyiv' })}Z`);
+
+const stamp = (wall) => new Date(wall).toISOString().slice(0, 16).replace('T', ' ');
+
+// An outage can continue past midnight, so all days form one timeline.
+function findStarts(days) {
+  const slots = new Map();
+  for (const [date, intervals] of Object.entries(days)) {
+    slotsOf(intervals).forEach((kind, i) => slots.set(Date.parse(`${date}T00:00:00Z`) + i * SLOT, kind));
+  }
+  const starts = [];
+  for (const [at, kind] of slots) {
+    const before = slots.get(at - SLOT) ?? 'on';
+    if (kind === 'on' || (kind === 'off' ? before === 'off' : before !== 'on')) continue;
+    let end = at + SLOT;
+    while (slots.get(end) === kind) end += SLOT;
+    starts.push({ at, end, kind });
+  }
+  return starts;
+}
+
+function readAttention(data) {
   const attention = data.attention ? data.attention.text : null;
   if (attention !== null && typeof attention !== 'string') throw new Error('attention has no text');
+  return attention;
+}
+
+// Returns null when the source is not reliable, so the caller keeps the state.
+export function check(data, group, previous, now) {
+  if (data.lastUpdateStatus?.ok !== true) return null;
+  const old = previous?.group === group ? previous : null;
+  const attention = readAttention(data);
+  const today = kyivDate(now);
   const current = readDays(data, group, today);
 
   const kept = Object.entries(old?.days ?? {}).filter(([date]) => date >= today);
@@ -112,8 +159,8 @@ export function check(data, group, previous, today) {
     const before = old?.days[date];
     if (before && JSON.stringify(before) === JSON.stringify(current[date])) continue;
     const title = !old ? 'Графік' : before ? 'Графік змінено' : 'Новий графік';
-    const lines = [`${title}: ${dayName(date)}`, ...describe(current[date])];
-    if (before) lines.push('', `Було: ${brief(before)}`);
+    const lines = [`${title}: ${dayName(date)}`, '', ...describe(current[date])];
+    if (before) lines.push('', ...changes(before, current[date]));
     blocks.push(lines.join('\n'));
   }
   if (!old && !Object.keys(current).length) blocks.push('Графік ще не опубліковано.');
@@ -121,10 +168,45 @@ export function check(data, group, previous, today) {
   // An unchanged warning still leads a message about a schedule change.
   if (blocks.length && attention && attention === old?.attention) blocks.unshift(`⚠️ ${attention}`);
 
+  const reminded = (old ? old.reminded : []).filter((start) => start.slice(0, 10) >= today);
+  const wall = wallClock(now);
+  const next = findStarts(days).find(({ at }) =>
+    at > wall && at - wall <= WINDOW && !reminded.includes(stamp(at)));
+  const reminder = next ? stamp(next.at) : null;
+  if (reminder) reminded.push(reminder);
+
   return {
     message: blocks.length ? [...blocks, `Група ${group}`].join('\n\n') : null,
-    state: { group, days, attention },
+    state: { group, days, attention, reminded },
+    reminder,
   };
+}
+
+// Waits until 10 minutes before the start. Returns null if there is nothing to send.
+export async function remind(value, group, { load, now = () => new Date(), wait = sleep }) {
+  const at = /^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[03]0$/.test(value) ? Date.parse(`${value.replace(' ', 'T')}:00Z`) : NaN;
+  if (Number.isNaN(at) || stamp(at) !== value) throw new Error(`Invalid reminder start: ${value}`);
+
+  const delay = at - LEAD - wallClock(now());
+  if (delay > 0) await wait(delay);
+
+  // A failed update is accepted here: the source still holds the last schedule.
+  const data = await load();
+  const wall = wallClock(now());
+  const start = findStarts(readDays(data, group, kyivDate(now()))).find((found) => found.at === at);
+  if (!start || at <= wall) return null;
+
+  const left = Math.max(1, Math.round((at - wall) / MINUTE));
+  const attention = readAttention(data);
+  const title = start.kind === 'off' ? 'вимкнуть світло' : 'можливе відключення';
+  const to = stamp(start.end).slice(11);
+  return [
+    ...(attention ? [`⚠️ ${attention}`, ''] : []),
+    `⏰ Через ${left} хв ${title}`,
+    period(start.kind, value.slice(11), to === '00:00' ? '24:00' : to, (start.end - start.at) / SLOT),
+    '',
+    `Група ${group}`,
+  ].join('\n');
 }
 
 // The request URL holds the token, so no error from fetch reaches the log as is.
@@ -150,12 +232,27 @@ function env(name) {
   return value;
 }
 
+async function load() {
+  const response = await fetch(SOURCE, { signal: AbortSignal.timeout(15000) });
+  if (!response.ok) throw new Error(`The source returned HTTP ${response.status}`);
+  return response.json();
+}
+
 async function main() {
   const dryRun = process.argv.includes('--dry-run');
+  const reminding = process.argv.includes('--remind');
   const group = env('OUTAGE_GROUP');
   const token = dryRun ? null : env('TELEGRAM_BOT_TOKEN');
   const chatId = dryRun ? null : env('TELEGRAM_CHAT_ID');
 
+  if (reminding) {
+    const text = await remind(env('REMIND_START'), group, { load });
+    if (!text) return console.log('No reminder: the outage moved, was removed or has started.');
+    if (!dryRun) await send(token, chatId, text);
+    return console.log(dryRun ? text : 'Reminder sent.');
+  }
+
+  const output = dryRun ? null : env('GITHUB_OUTPUT');
   const stateFile = new URL('state.json', import.meta.url);
   let previous = null;
   if (!dryRun) {
@@ -166,14 +263,13 @@ async function main() {
     }
   }
 
-  const response = await fetch(SOURCE, { signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(`The source returned HTTP ${response.status}`);
-  const result = check(await response.json(), group, previous, kyivDate(new Date()));
+  const result = check(await load(), group, previous, new Date());
 
   if (!result) return console.warn('::warning::The source reports a failed update. Nothing changed.');
   if (dryRun) return console.log(result.message);
   if (result.message) await send(token, chatId, result.message);
   writeFileSync(stateFile, `${JSON.stringify(result.state, null, 2)}\n`);
+  if (result.reminder) appendFileSync(output, `start=${result.reminder}\n`);
   console.log(result.message ? 'Notification sent.' : 'No changes.');
 }
 
