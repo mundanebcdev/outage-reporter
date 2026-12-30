@@ -135,7 +135,8 @@ function findStarts(days) {
 }
 
 function readAttention(data) {
-  const attention = data.attention ? data.attention.text : null;
+  // Backup data always carries a notice. The flag is false when it reports no emergency.
+  const attention = data.attention && data.meta?.emergency !== false ? data.attention.text : null;
   if (attention !== null && typeof attention !== 'string') throw new Error('attention has no text');
   return attention;
 }

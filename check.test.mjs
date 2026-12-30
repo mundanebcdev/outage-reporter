@@ -272,3 +272,10 @@ test('rejects an invalid reminder start', async () => {
     await assert.rejects(reminderFor(value, source(evening), NOON), /Invalid reminder start/);
   }
 });
+
+test('ignores a routine notice of the backup data', () => {
+  const backup = (emergency) => ({ ...source(one, { attention: 'A' }), meta: { emergency } });
+  assert.equal(run(backup(false), stateOf(one)).message, null);
+  assert.match(run(backup(true), stateOf(one)).message, /^⚠️ A/);
+  assert.match(run(backup(null), stateOf(one)).message, /^⚠️ A/);
+});
