@@ -43,7 +43,7 @@ jobs:
     needs: check
     if: needs.check.outputs.start != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 130
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

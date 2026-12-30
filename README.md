@@ -30,9 +30,17 @@ This project watches the Kyiv power outage schedule for one group. It posts to a
    gh workflow run check.yml
    ```
 
+8. Add an external timer, for example cron-job.org, because GitHub can delay its own schedule for a long time. Every 5 minutes, send a `POST` request with the body `{"ref":"main"}` to this address:
+
+   ```text
+   https://api.github.com/repos/<owner>/<repo>/actions/workflows/check.yml/dispatches
+   ```
+
+   Use the header `Authorization: Bearer <token>`. Create a fine-grained GitHub token for this repository only, with **Actions** set to **Read and write**.
+
 ## Reminders
 
-1. Each check looks for an outage that starts in the next 120 minutes. It takes one start per check, the earliest one that has no reminder yet.
+1. Each check looks for an outage that starts in the next 20 minutes. It takes one start per check, the earliest one that has no reminder yet.
 2. The check saves that start in `state.json` and passes it to the `remind` job.
 3. The job waits until 10 minutes before the start. Then it reads the schedule again.
 4. It posts only if an outage still starts at that time. If less than 10 minutes are left, it posts at once with the real number of minutes.
@@ -60,8 +68,8 @@ The data comes from [uapowerguardkit/outage-data-ua](https://github.com/uapowerg
 
 ## Limits
 
-- GitHub can delay or skip scheduled runs.
-- A reminder is missed if GitHub starts no check in the 2 hours before the outage.
+- GitHub can delay or skip scheduled runs. The external timer stops when its GitHub token expires.
+- A reminder is missed if no check starts in the 20 minutes before the outage.
 - A reminder is missed if the `remind` job fails. There is no retry.
 - Planned times can be wrong during an emergency notice.
 - Reminder times can be off by one hour on the two nights when the clocks change.

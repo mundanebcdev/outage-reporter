@@ -108,7 +108,7 @@ const dayName = (date) =>
 const MINUTE = 60_000;
 const SLOT = 30 * MINUTE;
 const LEAD = 10 * MINUTE;
-const WINDOW = 120 * MINUTE;
+const WINDOW = 20 * MINUTE;
 
 // Kyiv wall-clock time as if it were UTC, so that it compares with schedule times.
 // shortcut: off by one hour on the two clock-change nights, use real time zone math if that matters.

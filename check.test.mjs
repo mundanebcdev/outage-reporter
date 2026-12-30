@@ -172,16 +172,16 @@ const night = { ...evening, [TOMORROW]: hours(range(0, 4)) };
 
 test('claims a start inside the window once', () => {
   const data = source(evening);
-  assert.equal(run(data, null, kyiv('15:59')).reminder, null);
+  assert.equal(run(data, null, kyiv('17:39')).reminder, null);
   assert.equal(run(data, null, kyiv('18:00')).reminder, null);
-  const first = run(data, null, kyiv('16:00'));
+  const first = run(data, null, kyiv('17:40'));
   assert.equal(first.reminder, `${TODAY} 18:00`);
   assert.deepEqual(first.state.reminded, [`${TODAY} 18:00`]);
-  assert.equal(run(data, first.state, kyiv('17:00')).reminder, null);
+  assert.equal(run(data, first.state, kyiv('17:45')).reminder, null);
 });
 
 test('claims while no notification is due', () => {
-  const result = run(source(evening), stateOf(evening), kyiv('17:00'));
+  const result = run(source(evening), stateOf(evening), kyiv('17:45'));
   assert.equal(result.message, null);
   assert.equal(result.reminder, `${TODAY} 18:00`);
 });
@@ -190,34 +190,34 @@ test('claims two starts one check at a time', () => {
   const data = source({ [TODAY]: hours({ 14: 'no', 15: 'first', 16: 'no' }) });
   const first = run(data, null, kyiv('12:45'));
   assert.equal(first.reminder, `${TODAY} 13:00`);
-  const second = run(data, first.state, kyiv('13:05'));
+  const second = run(data, first.state, kyiv('14:45'));
   assert.equal(second.reminder, `${TODAY} 15:00`);
 });
 
 test('claims a moved start and drops old claims', () => {
-  const state = run(source(evening), null, kyiv('17:00')).state;
+  const state = run(source(evening), null, kyiv('17:45')).state;
   const moved = source({ [TODAY]: hours(range(19, 24)) });
-  assert.equal(run(moved, state, kyiv('17:30')).reminder, `${TODAY} 19:00`);
+  assert.equal(run(moved, state, kyiv('18:45')).reminder, `${TODAY} 19:00`);
   assert.deepEqual(run(moved, state, kyiv('00:05', TOMORROW)).state.reminded, []);
 });
 
 test('claims a definite outage after a possible one, not the reverse', () => {
   const data = source({ [TODAY]: hours({ 18: 'maybe', 19: 'no', 20: 'maybe' }) });
-  const first = run(data, null, kyiv('16:30'));
+  const first = run(data, null, kyiv('16:45'));
   assert.equal(first.reminder, `${TODAY} 17:00`);
-  const second = run(data, first.state, kyiv('17:30'));
+  const second = run(data, first.state, kyiv('17:45'));
   assert.equal(second.reminder, `${TODAY} 18:00`);
   assert.equal(run(data, second.state, kyiv('18:30')).reminder, null);
 });
 
 test('does not claim midnight inside a continuing outage', () => {
   const state = { ...stateOf(night), reminded: [] };
-  assert.equal(run(source(night), state, kyiv('22:30')).reminder, null);
+  assert.equal(run(source(night), state, kyiv('23:45')).reminder, null);
 });
 
 test('claims an outage that starts at midnight', () => {
   const data = source({ [TODAY]: hours(), [TOMORROW]: hours(range(0, 4)) });
-  assert.equal(run(data, null, kyiv('23:00')).reminder, `${TOMORROW} 00:00`);
+  assert.equal(run(data, null, kyiv('23:45')).reminder, `${TOMORROW} 00:00`);
 });
 
 // The wait moves the fake clock forward.
