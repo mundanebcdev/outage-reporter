@@ -54,13 +54,13 @@ test('writes every period of the day on the first run', () => {
     '🟢 12:00 – 23:00  (11 год)',
     '🔴 23:00 – 24:00  (1 год)',
     '',
-    'Група 37.1',
+    'Без світла: 2,5 год',
   ].join('\n'));
 });
 
 test('says when a day has no outages', () => {
   assert.equal(run(source({ [TODAY]: hours() })).message,
-    'Графік: середа, 30 грудня\n\n🟢 Світло є весь день, відключень не заплановано\n\nГрупа 37.1');
+    'Графік: середа, 30 грудня\n\n🟢 Світло є весь день, відключень не заплановано');
 });
 
 test('stays silent without a change', () => {
@@ -73,8 +73,13 @@ const range = (from, to, value = 'no') =>
   Object.fromEntries(Array.from({ length: to - from }, (_, i) => [from + i + 1, value]));
 const changed = (before, after) => {
   const { message } = run(source({ [TODAY]: hours(after) }), stateOf({ [TODAY]: hours(before) }));
-  return message.slice(message.indexOf('Що змінилося:'), message.indexOf('\n\nГрупа'));
+  return message.slice(message.indexOf('Що змінилося:'));
 };
+
+test('omits the total without a definite outage', () => {
+  const { message } = run(source({ [TODAY]: hours(range(18, 20, 'maybe')) }));
+  assert.doesNotMatch(message, /Без світла/);
+});
 
 test('lists the periods and what changed', () => {
   const state = stateOf({ [TOMORROW]: hours({ ...morning, ...range(14, 18) }) });
@@ -91,24 +96,24 @@ test('lists the periods and what changed', () => {
     'Що змінилося:',
     '🟢 14:00 – 16:00 тепер зі світлом',
     '🔴 18:00 – 21:00 тепер без світла',
-    'Без світла: 8,5 год (було 7,5 год)',
     '',
-    'Група 37.1',
+    'Без світла: 8,5 год (було 7,5 год)',
   ].join('\n'));
+  assert.equal(message.match(/Без світла:/g).length, 1);
 });
 
 test('reports an added, removed and possible outage', () => {
   assert.equal(changed({}, range(18, 21)),
-    'Що змінилося:\n🔴 18:00 – 21:00 тепер без світла\nБез світла: 3 год (було 0 год)');
+    'Що змінилося:\n🔴 18:00 – 21:00 тепер без світла\n\nБез світла: 3 год (було 0 год)');
   assert.equal(changed({ ...range(1, 3), ...range(18, 21) }, range(1, 3)),
-    'Що змінилося:\n🟢 18:00 – 21:00 тепер зі світлом\nБез світла: 2 год (було 5 год)');
+    'Що змінилося:\n🟢 18:00 – 21:00 тепер зі світлом\n\nБез світла: 2 год (було 5 год)');
   assert.equal(changed(range(18, 20), range(18, 20, 'maybe')),
-    'Що змінилося:\n🟡 18:00 – 20:00 тепер можливе відключення\nБез світла: 0 год (було 2 год)');
+    'Що змінилося:\n🟡 18:00 – 20:00 тепер можливе відключення\n\nБез світла: 0 год (було 2 год)');
 });
 
 test('reports a change to a day without outages', () => {
   assert.equal(changed(range(18, 21), {}),
-    'Що змінилося:\n🟢 18:00 – 21:00 тепер зі світлом\nБез світла: 0 год (було 3 год)');
+    'Що змінилося:\n🟢 18:00 – 21:00 тепер зі світлом\n\nБез світла: 0 год (було 3 год)');
 });
 
 test('reports a new day only', () => {
@@ -236,18 +241,18 @@ const START = `${TODAY} 18:00`;
 test('waits and reminds, merged across midnight', async () => {
   const { text, waits } = await reminderFor(START, source(night), kyiv('17:00'));
   assert.deepEqual(waits, [50]);
-  assert.equal(text, '⏰ Через 10 хв вимкнуть світло\n🔴 18:00 – 04:00  (10 год)\n\nГрупа 37.1');
+  assert.equal(text, '⏰ Через 10 хв вимкнуть світло\n🔴 18:00 – 04:00  (10 год)');
 });
 
 test('puts the warning first and accepts a failed update', async () => {
   const { text } = await reminderFor(START, source(evening, { attention: 'A', ok: false }), kyiv('17:00'));
-  assert.equal(text, '⚠️ A\n\n⏰ Через 10 хв вимкнуть світло\n🔴 18:00 – 24:00  (6 год)\n\nГрупа 37.1');
+  assert.equal(text, '⚠️ A\n\n⏰ Через 10 хв вимкнуть світло\n🔴 18:00 – 24:00  (6 год)');
 });
 
 test('reminds about a possible outage', async () => {
   const data = source({ [TODAY]: hours(range(18, 20, 'maybe')) });
   const { text } = await reminderFor(START, data, kyiv('17:00'));
-  assert.equal(text, '⏰ Через 10 хв можливе відключення\n🟡 18:00 – 20:00  (2 год)\n\nГрупа 37.1');
+  assert.equal(text, '⏰ Через 10 хв можливе відключення\n🟡 18:00 – 20:00  (2 год)');
 });
 
 test('drops a reminder for a moved or removed start', async () => {

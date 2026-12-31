@@ -84,6 +84,9 @@ function describe(intervals) {
     period(kind, from, to, (minutes(to) - minutes(from)) / 30, kind === 'maybe' ? ', можливе відключення' : ''));
 }
 
+const offTotal = (intervals) =>
+  amount(slotsOf(intervals).filter((kind) => kind === 'off').length);
+
 function changes(before, after) {
   const old = slotsOf(before);
   const now = slotsOf(after);
@@ -97,8 +100,7 @@ function changes(before, after) {
     }
     if (changed) start ??= i;
   }
-  const off = (slots) => amount(slots.filter((kind) => kind === 'off').length);
-  return ['Що змінилося:', ...lines, `Без світла: ${off(now)} (було ${off(old)})`];
+  return ['Що змінилося:', ...lines, '', `Без світла: ${offTotal(after)} (було ${offTotal(before)})`];
 }
 
 const dayName = (date) =>
@@ -162,6 +164,9 @@ export function check(data, group, previous, now) {
     const title = !old ? 'Графік' : before ? 'Графік змінено' : 'Новий графік';
     const lines = [`${title}: ${dayName(date)}`, '', ...describe(current[date])];
     if (before) lines.push('', ...changes(before, current[date]));
+    else if (current[date].some(([, , kind]) => kind === 'off')) {
+      lines.push('', `Без світла: ${offTotal(current[date])}`);
+    }
     blocks.push(lines.join('\n'));
   }
   if (!old && !Object.keys(current).length) blocks.push('Графік ще не опубліковано.');
@@ -177,7 +182,7 @@ export function check(data, group, previous, now) {
   if (reminder) reminded.push(reminder);
 
   return {
-    message: blocks.length ? [...blocks, `Група ${group}`].join('\n\n') : null,
+    message: blocks.length ? blocks.join('\n\n') : null,
     state: { group, days, attention, reminded },
     reminder,
   };
@@ -205,8 +210,6 @@ export async function remind(value, group, { load, now = () => new Date(), wait 
     ...(attention ? [`⚠️ ${attention}`, ''] : []),
     `⏰ Через ${left} хв ${title}`,
     period(start.kind, value.slice(11), to === '00:00' ? '24:00' : to, (start.end - start.at) / SLOT),
-    '',
-    `Група ${group}`,
   ].join('\n');
 }
 
