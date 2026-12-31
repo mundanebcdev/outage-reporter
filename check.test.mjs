@@ -324,3 +324,75 @@ test('ignores a routine notice of the backup data', () => {
   assert.match(run(backup(true), stateOf(one)).message, /^⚠️ A/);
   assert.match(run(backup(null), stateOf(one)).message, /^⚠️ A/);
 });
+
+const EMERGENCY = 'Екстрені відключення. Плановий графік не діє.';
+const WORKS = 'Тривають технічні роботи.';
+const UNCLEAR = 'Є повідомлення про скасування екстрених відключень, але дані ще розходяться. Графік поки може не діяти.';
+const CONFIRMED = '✅ Екстрені відключення скасовано. Графік знову діє.';
+const UNCONFIRMED = 'ℹ️ Попередження про екстрені відключення зникло, але скасування не підтверджено. Перевірте графік на сайті ДТЕК.';
+
+const notice = (attention, emergency, bulletin) =>
+  ({ ...source(one, { attention }), meta: { emergency, bulletin } });
+const active = notice(EMERGENCY, true, 'unknown');
+const disputed = notice('Статус екстрених відключень суперечливий. Графік може не діяти.', null, 'cleared');
+const restored = notice('Відновлено планові графіки. Резервні дані.', false, 'cleared');
+const unknown = notice(null, false, 'unknown');
+
+// Each step starts from the state of the step before, after a round trip through JSON.
+function replay(...steps) {
+  let state = stateOf(one);
+  return steps.map((data) => {
+    const result = run(data, state);
+    state = JSON.parse(JSON.stringify(result.state));
+    return result.message;
+  });
+}
+
+test('reports a disputed cancellation, then the confirmed one', () => {
+  assert.deepEqual(replay(active, disputed, disputed, restored, restored),
+    [`⚠️ ${EMERGENCY}`, `⚠️ ${UNCLEAR}`, null, CONFIRMED, null]);
+});
+
+test('confirms an unconfirmed cancellation once', () => {
+  assert.deepEqual(replay(active, unknown, unknown, restored, restored),
+    [`⚠️ ${EMERGENCY}`, UNCONFIRMED, null, CONFIRMED, null]);
+});
+
+test('keeps the state field only while a confirmation is due', () => {
+  const waiting = run(unknown, run(active, stateOf(one)).state).state;
+  assert.equal(waiting.unconfirmed, true);
+  assert.equal('unconfirmed' in run(restored, waiting).state, false);
+  assert.equal('unconfirmed' in run(active, waiting).state, false);
+});
+
+test('drops a pending confirmation on a new emergency', () => {
+  assert.deepEqual(replay(active, unknown, active, restored),
+    [`⚠️ ${EMERGENCY}`, UNCONFIRMED, `⚠️ ${EMERGENCY}`, CONFIRMED]);
+});
+
+test('puts the cancellation before another banner', () => {
+  const works = (emergency, bulletin) => notice(WORKS, emergency, bulletin);
+  assert.equal(replay(active, works(undefined))[1], `${UNCONFIRMED}\n\n⚠️ ${WORKS}`);
+  // A banner that stays does not return with the late confirmation.
+  assert.deepEqual(replay(active, works(undefined), works(undefined), restored).slice(2), [null, CONFIRMED]);
+});
+
+test('reports a removed banner that is not about an emergency', () => {
+  assert.equal(replay(notice(WORKS), unknown)[1], `Попередження знято: «${WORKS}»`);
+  assert.equal(replay(active, notice(WORKS), restored)[2], CONFIRMED);
+});
+
+test('puts the cancellation before the schedule', () => {
+  const { message } = run({ ...restored, ...source(two), meta: restored.meta }, run(active, stateOf(one)).state);
+  assert.ok(message.startsWith(`${CONFIRMED}\n\nНовий графік`));
+});
+
+test('does not report a cancellation on the first run', () => {
+  for (const data of [restored, unknown]) assert.doesNotMatch(run(data).message, /екстрен/i);
+});
+
+test('reminds with the disputed warning', async () => {
+  const data = { ...source(evening, { attention: 'A' }), meta: { emergency: null, bulletin: 'cleared' } };
+  const { text } = await reminderFor(START, data, kyiv('17:00'));
+  assert.ok(text.startsWith(`⚠️ ${UNCLEAR}\n\n⏰`));
+});

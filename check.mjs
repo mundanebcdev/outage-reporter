@@ -160,11 +160,18 @@ function findStarts(days) {
   return starts;
 }
 
+const UNCLEAR = 'Є повідомлення про скасування екстрених відключень, але дані ще розходяться. Графік поки може не діяти.';
+const CONFIRMED = '✅ Екстрені відключення скасовано. Графік знову діє.';
+const UNCONFIRMED = 'ℹ️ Попередження про екстрені відключення зникло, але скасування не підтверджено. Перевірте графік на сайті ДТЕК.';
+
+const isEmergency = (text) => /екстрен/i.test(text ?? '');
+
 function readAttention(data) {
   // Backup data always carries a notice. The flag is false when it reports no emergency.
   const attention = data.attention && data.meta?.emergency !== false ? data.attention.text : null;
   if (attention !== null && typeof attention !== 'string') throw new Error('attention has no text');
-  return attention;
+  // The backup sources disagree: a bulletin cancels the emergency, but the flag is still unknown.
+  return attention !== null && data.meta?.emergency === null && data.meta.bulletin === 'cleared' ? UNCLEAR : attention;
 }
 
 // Returns null when the source is not reliable, so the caller keeps the state.
@@ -179,9 +186,6 @@ export function check(data, group, previous, now) {
   const days = Object.fromEntries(Object.entries({ ...Object.fromEntries(kept), ...current }).sort());
 
   const blocks = [];
-  if (attention && attention !== old?.attention) blocks.push(`⚠️ ${attention}`);
-  else if (!attention && old?.attention) blocks.push(`Попередження знято: «${old.attention}»`);
-
   for (const date of Object.keys(current).sort()) {
     const before = old?.days[date];
     if (before && JSON.stringify(before) === JSON.stringify(current[date])) continue;
@@ -195,8 +199,18 @@ export function check(data, group, previous, now) {
   }
   if (!old && !Object.keys(current).length) blocks.push('Графік ще не опубліковано.');
 
+  const emergency = isEmergency(attention);
+  const cancelled = !emergency && isEmergency(old?.attention);
+  const waiting = !emergency && (cancelled || old?.unconfirmed === true);
+  const confirmed = waiting && data.meta?.emergency === false && data.meta.bulletin === 'cleared';
+
+  const status = [];
+  if (confirmed) status.push(CONFIRMED);
+  else if (cancelled) status.push(UNCONFIRMED);
   // An unchanged warning still leads a message about a schedule change.
-  if (blocks.length && attention && attention === old?.attention) blocks.unshift(`⚠️ ${attention}`);
+  if (attention && (attention !== old?.attention || blocks.length)) status.push(`⚠️ ${attention}`);
+  else if (!attention && old?.attention && !cancelled && !confirmed) status.push(`Попередження знято: «${old.attention}»`);
+  blocks.unshift(...status);
 
   const reminded = (old ? old.reminded : []).filter((start) => start.slice(0, 10) >= today);
   const wall = wallClock(now);
@@ -207,7 +221,7 @@ export function check(data, group, previous, now) {
 
   return {
     message: blocks.length ? blocks.join('\n\n') : null,
-    state: { group, days, attention, reminded },
+    state: { group, days, attention, reminded, ...(waiting && !confirmed && { unconfirmed: true }) },
     reminder,
   };
 }
