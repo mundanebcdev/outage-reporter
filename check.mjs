@@ -78,10 +78,34 @@ const amount = (halfHours) => `${(halfHours / 2).toLocaleString('uk-UA')} год
 const period = (kind, from, to, halfHours, note = '') =>
   `${MARKS[kind]} ${from} – ${to}  (${amount(halfHours)}${note})`;
 
-function describe(intervals) {
-  if (!intervals.length) return ['🟢 Світло є весь день, відключень не заплановано'];
-  return wholeDay(intervals).map(([from, to, kind]) =>
-    period(kind, from, to, (minutes(to) - minutes(from)) / 30, kind === 'maybe' ? ', можливе відключення' : ''));
+// The parts of a neighbor day, unless it is unknown or has one kind for all 24 hours.
+function neighbor(days, date, shift) {
+  const intervals = days[new Date(Date.parse(`${date}T00:00:00Z`) + shift * 86_400_000).toISOString().slice(0, 10)];
+  const parts = intervals && wholeDay(intervals);
+  return parts?.length > 1 ? parts : null;
+}
+
+function describe(days, date) {
+  if (!days[date].length) return ['🟢 Світло є весь день, відключень не заплановано'];
+  const parts = wholeDay(days[date]).map(([from, to, kind]) =>
+    ({ from, to, kind, halfHours: (minutes(to) - minutes(from)) / 30 }));
+  // A period that continues across midnight shows its real start, end and length.
+  if (parts.length > 1) {
+    const first = parts[0];
+    const last = parts.at(-1);
+    const [from, , before] = neighbor(days, date, -1)?.at(-1) ?? [];
+    const [, to, after] = neighbor(days, date, 1)?.[0] ?? [];
+    if (before === first.kind) {
+      first.from = from;
+      first.halfHours += (minutes('24:00') - minutes(from)) / 30;
+    }
+    if (after === last.kind) {
+      last.to = to;
+      last.halfHours += minutes(to) / 30;
+    }
+  }
+  return parts.map(({ from, to, kind, halfHours }) =>
+    period(kind, from, to, halfHours, kind === 'maybe' ? ', можливе відключення' : ''));
 }
 
 const offTotal = (intervals) =>
@@ -162,7 +186,7 @@ export function check(data, group, previous, now) {
     const before = old?.days[date];
     if (before && JSON.stringify(before) === JSON.stringify(current[date])) continue;
     const title = !old ? 'Графік' : before ? 'Графік змінено' : 'Новий графік';
-    const lines = [`${title}: ${dayName(date)}`, '', ...describe(current[date])];
+    const lines = [`${title}: ${dayName(date)}`, '', ...describe(days, date)];
     if (before) lines.push('', ...changes(before, current[date]));
     else if (current[date].some(([, , kind]) => kind === 'off')) {
       lines.push('', `Без світла: ${offTotal(current[date])}`);

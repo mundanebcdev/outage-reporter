@@ -81,6 +81,46 @@ test('omits the total without a definite outage', () => {
   assert.doesNotMatch(message, /Без світла/);
 });
 
+// Today ends with light from 23:30, tomorrow starts with light until 06:00.
+const late = { ...range(18, 23), 24: 'first' };
+const early = range(6, 9);
+const lines = (message) => message.split('\n');
+
+test('joins the first period of tomorrow without a repeat of today', () => {
+  const { message, state } = run(source({ [TODAY]: hours(late), [TOMORROW]: hours(early) }), stateOf({ [TODAY]: hours(late) }));
+  assert.equal(message, [
+    'Новий графік: четвер, 31 грудня',
+    '',
+    '🟢 23:30 – 06:00  (6,5 год)',
+    '🔴 06:00 – 09:00  (3 год)',
+    '🟢 09:00 – 24:00  (15 год)',
+    '',
+    'Без світла: 3 год',
+  ].join('\n'));
+  assert.deepEqual(state.days[TOMORROW], [['06:00', '09:00', 'off']]);
+});
+
+test('joins the last period of today and keeps the total per day', () => {
+  const { message } = run(source({ [TODAY]: hours({ 1: 'no', 24: 'no' }), [TOMORROW]: hours(range(0, 2)) }));
+  assert.match(message, /🔴 23:00 – 02:00  \(3 год\)\n\nБез світла: 2 год\n\nГрафік/);
+});
+
+test('does not join different kinds or a full day', () => {
+  for (const tomorrow of [range(0, 2), {}, range(0, 24)]) {
+    const { message } = run(source({ [TODAY]: hours(range(18, 20)), [TOMORROW]: hours(tomorrow) }));
+    const today = message.slice(0, message.indexOf('31 грудня'));
+    assert.match(today, /🟢 20:00 – 24:00  \(4 год\)/);
+  }
+  const { message } = run(source({ [TODAY]: hours(), [TOMORROW]: hours(early) }));
+  assert.ok(lines(message).includes('🟢 00:00 – 06:00  (6 год)'));
+});
+
+test('does not join days that are not adjacent', () => {
+  const state = { group: '37.1', days: { '2027-01-01': [['06:00', '09:00', 'off']] }, attention: null, reminded: [] };
+  const { message } = run(source({ [TODAY]: hours(early) }), state);
+  assert.ok(lines(message).includes('🟢 09:00 – 24:00  (15 год)'));
+});
+
 test('lists the periods and what changed', () => {
   const state = stateOf({ [TOMORROW]: hours({ ...morning, ...range(14, 18) }) });
   const { message } = run(source({ [TOMORROW]: hours({ ...morning, ...range(16, 21) }) }), state);
